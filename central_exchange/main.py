@@ -1,12 +1,10 @@
 from fastapi import FastAPI
 import uvicorn
 
-app = FastAPI()
+from routers.misc_router import router as misc_router
 
-@app.get("/api/health")
-async def root():
-    return {"hello": "world"}
+app = FastAPI(title="Central Exchange API", version="1.0.0")
+app.include_router(misc_router)
 
 if __name__ == "__main__":
-    import uvicorn
-    uvicorn.run("central_exchange.main:app", host="0.0.0.0", port=8080, reload=True)
+    uvicorn.run(app, host="0.0.0.0", port=8080)
