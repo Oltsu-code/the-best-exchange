@@ -1,5 +1,7 @@
 from dataclasses import dataclass
 import random
+import requests
+import os 
 
 @dataclass
 class Client: 
@@ -9,6 +11,8 @@ class Client:
 
 def initClient(name, money):
     client = Client(name, generateUUID(), money)
+    json_str = json.dumps(asdict(client))
+    request = requests.post(os.environ[BROKER_URL], json_str)
 
 
 def generateUUID():
