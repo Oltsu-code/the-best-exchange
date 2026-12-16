@@ -9,11 +9,9 @@ class Client:
     uuid: int
     money: int
 
-def initClient(name, money):
-    client = Client(name, generateUUID(), money)
-    json_str = json.dumps(asdict(client))
-    request = requests.post(os.environ[BROKER_URL], json_str)
-
+class Order: 
+    ticker: str
+    uuid: int
 
 def generateUUID():
     return(random.randint(1, 5000))
@@ -21,3 +19,12 @@ def generateUUID():
 def getClientCredentials():
     name = input("nimi: ")
     money = input("raha: ")
+
+def order():
+    order = Order(ticker, uuid)
+    request = requests.post(os.environ[BROKER_URL], json_str)
+
+def initClient(name, money):
+    client = Client(name, generateUUID(), money)
+    json_str = json.dumps(asdict(client))
+    request = requests.post(os.environ[BROKER_URL], json_str)
