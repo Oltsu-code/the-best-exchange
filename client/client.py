@@ -22,6 +22,7 @@ def getClientCredentials():
 
 def order():
     order = Order(ticker, uuid)
+    json_str = json.dumps(asdict(order))
     request = requests.post(os.environ[BROKER_URL], json_str)
 
 def initClient(name, money):
