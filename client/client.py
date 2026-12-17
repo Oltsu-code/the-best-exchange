@@ -1,22 +1,19 @@
-from dataclasses import dataclass
-import random
-import requests
-import os 
-from uuid import UUID
+from dataclasses import dataclass, asdict
+import os
 from uuid import uuid4
-import json
-import asdict
-
+import requests
 
 @dataclass
 class Client: 
     name: str
-    uuid: UUID
+    uuid: str
     money: int
+    password: str
 
+@dataclass
 class Order: 
     ticker: str
-    user_uuid: UUID
+    user_uuid: str
 
 def generateUUID() -> str:
     return str(uuid4())
@@ -25,15 +22,25 @@ def getClientCredentials():
     name = input("nimi: ")
     password = input("password: ")
     money = input("raha: ")
+    return [name, money, password]
 
-    return [name, money, ]
+HEADERS = {"Broker-API-Key": os.environ["BROKER_API_KEY"]}
 
-def order():
-    order = Order(ticker, UUID)
-    json_str = json.dumps(asdict(order))
-    request = requests.post(os.environ[BROKER_URL], json_str)
+def initClient() -> Client: 
+    name, money, password = getClientCredentials()
+    client = Client(name, generateUUID(), int(money), password)
+    url = f"{os.environ['BROKER_URL']}/user/new"
+    request_response = requests.post(url, json=asdict(client), headers=HEADERS)
 
-def initClient(name, money):
-    client = Client(name, generateUUID(), money)
-    json_str = json.dumps(asdict(client))
-    request = requests.post(os.environ[BROKER_URL], json_str)
+    request_response.raise_for_status()
+    print("Server confirmed:", request_response.json())
+    return client
+
+def order(ticker: str, user_uuid: str):
+    new_order = Order(ticker, user_uuid)
+    url = f"{os.environ['BROKER_URL']}/user/buy"
+    request_response = requests.post(url, json=asdict(new_order), headers=HEADERS)
+
+    request_response.raise_for_status()
+    print("Order confirmed:", request_response.json())
+    return request_response
