@@ -1,0 +1,6 @@
+services:
+  central-exchange:
+    build:
+      context: ./central_exchange
+    ports:
+      - "8080:8080"
