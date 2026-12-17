@@ -1,4 +1,4 @@
-# THe best stock exchange 
+# The best stock exchange 
 
 # Spec
 
@@ -10,4 +10,9 @@
         - GET /{TICKER}/history/{T1}/{T2} - price histor of a stock 
 
 - Example broker, that connects to the exchange
-- 
+
+
+
+
+## API USAGE
+
