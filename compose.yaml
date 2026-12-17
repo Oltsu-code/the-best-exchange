@@ -4,3 +4,5 @@ services:
       context: ./central_exchange
     ports:
       - "8080:8080"
+    volumes:
+      - ./central_exchange/data:/app/data

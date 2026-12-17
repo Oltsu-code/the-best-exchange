@@ -1,9 +1,11 @@
 from fastapi import FastAPI
 import uvicorn
-
+import db
 from routers.misc_router import router as misc_router
 from routers.ticker_data_router import router as ticker_data_router
 from routers.requests_router import router as requests_router
+
+db.init_db()
 
 app = FastAPI(title="Central Exchange API", version="1.0.0")
 app.include_router(misc_router)
