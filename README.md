@@ -17,3 +17,16 @@
 
 ## API USAGE
 
+### Endpoints/Routes Broker: 
+```POST /USER/NEW``` Response Model = User
+```POST /USER/BUY``` Response Model = Order
+
+[!IMPORTANT]
+> For simplicity the broker API automatically opens on port 8001 currently. 
+
+### Endpoints Central Exchange
+
+
+
+
+
