@@ -14,6 +14,7 @@ class Client:
 class Order: 
     ticker: str
     user_uuid: str
+    type: str
 
 def generateUUID() -> str:
     return str(uuid4())

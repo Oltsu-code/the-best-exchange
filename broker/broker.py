@@ -33,6 +33,7 @@ class User(BaseModel):
 class Order(BaseModel):
     ticker: str
     user_uuid: UUID
+    type: str
 
 def get_db(): 
     os.makedirs("data", exist_ok=True)
