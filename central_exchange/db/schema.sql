@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS orders (
     side TEXT NOT NULL CHECK (side IN ('BUY', 'SELL')),
     price INTEGER NOT NULL CHECK (price > 0),
     quantity INTEGER NOT NULL CHECK (quantity > 0),
-    filled_quantity INTEGER NOT NULL DEFAULT 0,
+    filled_quantity INTEGER NOT NULL DEFAULT 0 CHECK (filled_quantity >= 0 AND filled_quantity <= quantity),
     status TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'FILLED', 'CANCELLED')),
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (broker_id) REFERENCES brokers(id),

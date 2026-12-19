@@ -15,7 +15,7 @@ class Order:
     ticker: str
     user_uuid: str
     quantity: int
-    
+
 @dataclass
 class signInRequest:
     name: str
