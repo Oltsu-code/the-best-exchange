@@ -6,3 +6,13 @@ services:
       - "8080:8080"
     volumes:
       - ./central_exchange/data:/app/data
+
+  broker:
+    build:
+      context: ./broker
+    environment:
+      BROKER_API_KEY: ${BROKER_API_KEY:?Set BROKER_API_KEY in your environment or .env}
+    ports:
+      - "8001:8001"
+    volumes:
+      - ./broker/data:/app/data

@@ -10,40 +10,42 @@ central exchange API and an example broker API.
 | Central exchange | `http://localhost:8080` | Exchange data and order endpoints |
 | Broker example | `http://localhost:8001` | Example broker API backed by SQLite |
 
-Interactive API documentation is available at `/docs` for each service.
-
 ## Getting started
 
-### Central exchange
+### Start both services
 
-Start the central exchange with Docker Compose:
+Create a local `.env` file and set a non-empty `BROKER_API_KEY` in it. Compose requires this
+key to start the broker; the checked-in `.env.example` contains no secret.
 
 ```bash
+cp .env.example .env
+# Edit .env and set BROKER_API_KEY
 docker compose up --build
 ```
 
-Verify that the service is running:
+The central exchange is available on port `8080`, and the broker is available on port `8001`.
+Both services keep their SQLite data in local `data/` directories.
+
+Verify the central exchange is running:
 
 ```bash
 curl http://localhost:8080/api/v1/health
 ```
 
-### Broker
+Interactive API documentation is available at `/docs` for each service.
 
-Set the broker API key before starting the example broker:
+### Run the broker without Docker
 
 ```bash
-cp .env.example .env
-export BROKER_API_KEY="<your-broker-api-key>"
-python broker/broker.py
+pip install -r broker/requirements.txt
+BROKER_API_KEY="<your-broker-api-key>" python -m uvicorn main:broker --app-dir broker --host 0.0.0.0 --port 8001
 ```
 
-The broker listens on port `8001`. Install the central exchange and broker
-dependencies first if you are running outside Docker:
+To run the central exchange without Docker, install its dependencies and launch it separately:
 
 ```bash
 pip install -r central_exchange/requirements.txt
-pip install fastapi uvicorn python-dotenv
+python -m uvicorn main:app --app-dir central_exchange --host 0.0.0.0 --port 8080
 ```
 
 ## API endpoints
