@@ -103,6 +103,7 @@ class Order:
         quantity: int,
     ) -> "Order":
         with get_conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
                 """
                 INSERT INTO orders (broker_id, broker_order_ref, ticker, side, price, quantity)
@@ -111,7 +112,67 @@ class Order:
                 """,
                 (broker_id, broker_order_ref, ticker.upper(), side.upper(), price, quantity),
             ).fetchone()
-        return cls(**row)
+            order = cls(**row)
+            remaining = order.quantity
+            if order.side == "BUY":
+                matches = conn.execute(
+                    """
+                    SELECT * FROM orders
+                    WHERE ticker = ? AND side = 'SELL' AND status = 'OPEN' AND price <= ?
+                    ORDER BY price ASC, created_at ASC, id ASC
+                    """,
+                    (order.ticker, order.price),
+                ).fetchall()
+            else:
+                matches = conn.execute(
+                    """
+                    SELECT * FROM orders
+                    WHERE ticker = ? AND side = 'BUY' AND status = 'OPEN' AND price >= ?
+                    ORDER BY price DESC, created_at ASC, id ASC
+                    """,
+                    (order.ticker, order.price),
+                ).fetchall()
+
+            for match_row in matches:
+                if remaining == 0:
+                    break
+
+                resting_order = cls(**match_row)
+                fill_quantity = min(remaining, resting_order.remaining_quantity)
+                conn.execute(
+                    """
+                    INSERT INTO trades (ticker, buy_order_id, sell_order_id, price, quantity)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        order.ticker,
+                        order.id if order.side == "BUY" else resting_order.id,
+                        resting_order.id if order.side == "BUY" else order.id,
+                        resting_order.price,
+                        fill_quantity,
+                    ),
+                )
+                conn.execute(
+                    "UPDATE stocks SET last_price = ? WHERE ticker = ?",
+                    (resting_order.price, order.ticker),
+                )
+
+                order.filled_quantity += fill_quantity
+                resting_order.filled_quantity += fill_quantity
+                remaining -= fill_quantity
+                order.status = "FILLED" if order.remaining_quantity == 0 else "OPEN"
+                resting_order.status = (
+                    "FILLED" if resting_order.remaining_quantity == 0 else "OPEN"
+                )
+                conn.execute(
+                    "UPDATE orders SET filled_quantity = ?, status = ? WHERE id = ?",
+                    (resting_order.filled_quantity, resting_order.status, resting_order.id),
+                )
+                conn.execute(
+                    "UPDATE orders SET filled_quantity = ?, status = ? WHERE id = ?",
+                    (order.filled_quantity, order.status, order.id),
+                )
+        return order
 
     @classmethod
     def get(cls, order_id: int) -> "Order | None":
@@ -153,9 +214,14 @@ class Order:
         return [cls(**r) for r in rows]
 
     def cancel(self) -> None:
-        self.status = "CANCELLED"
         with get_conn() as conn:
-            conn.execute("UPDATE orders SET status = 'CANCELLED' WHERE id = ?", (self.id,))
+            cursor = conn.execute(
+                "UPDATE orders SET status = 'CANCELLED' WHERE id = ? AND status = 'OPEN'",
+                (self.id,),
+            )
+        if cursor.rowcount == 0:
+            raise ValueError("Only open orders can be cancelled")
+        self.status = "CANCELLED"
 
 
 @dataclass
@@ -196,4 +262,17 @@ class Trade:
                 (ticker.upper(), limit),
             ).fetchall()
         return [cls(**r) for r in rows]
+
+    @classmethod
+    def for_order(cls, order_id: int) -> list["Trade"]:
+        with get_conn() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM trades
+                WHERE buy_order_id = ? OR sell_order_id = ?
+                ORDER BY id ASC
+                """,
+                (order_id, order_id),
+            ).fetchall()
+        return [cls(**row) for row in rows]
 
