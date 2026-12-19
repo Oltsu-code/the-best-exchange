@@ -11,9 +11,15 @@ class Client:
     password: str
 
 @dataclass
-class Order: 
+class Order:
     ticker: str
     user_uuid: str
+    quantity: int
+    
+@dataclass
+class signInRequest:
+    name: str
+    password: str
 
 def generateUUID() -> str:
     return str(uuid4())
@@ -24,23 +30,144 @@ def getClientCredentials():
     money = input("raha: ")
     return [name, money, password]
 
+from dotenv import load_dotenv
+load_dotenv()
+
 HEADERS = {"Broker-API-Key": os.environ["BROKER_API_KEY"]}
 
-def initClient() -> Client: 
+def initClient() -> Client | None:
     name, money, password = getClientCredentials()
-    client = Client(name, generateUUID(), int(money), password)
-    url = f"{os.environ['BROKER_URL']}/user/new"
-    request_response = requests.post(url, json=asdict(client), headers=HEADERS)
+    try:
+        money = int(money)
+    except ValueError:
+        print("Money must be a whole number.")
+        return None
 
-    request_response.raise_for_status()
-    print("Server confirmed:", request_response.json())
+    client = Client(name, generateUUID(), money, password)
+    url = f"{os.environ['BROKER_URL']}/user/new"
+    try:
+        r = requests.post(url, json=asdict(client), headers=HEADERS, timeout=10)
+    except requests.exceptions.RequestException:
+        print("Can't reach the broker. Is it running?")
+        return None
+
+    if not r.ok:
+        print("Error:", r.text)
+        return None
+
+    print("Account created.")
     return client
 
-def order(ticker: str, user_uuid: str):
-    new_order = Order(ticker, user_uuid)
-    url = f"{os.environ['BROKER_URL']}/user/buy"
-    request_response = requests.post(url, json=asdict(new_order), headers=HEADERS)
+def signInClient() -> Client | None:
+    name = input("Name: ")
+    password = input("Password: ")
+    url = f"{os.environ['BROKER_URL']}/user/signin"
+    try:
+        r = requests.post(url, json=asdict(signInRequest(name, password)), headers=HEADERS, timeout=10)
+    except requests.exceptions.RequestException:
+        print("Can't reach the broker. Is it running?")
+        return None
 
-    request_response.raise_for_status()
-    print("Order confirmed:", request_response.json())
-    return request_response
+    if r.status_code == 401:
+        print("Wrong name or password.")
+        return None
+    if not r.ok:
+        print("Error:", r.text)
+        return None
+
+    data = r.json()
+    print("Signed in as", data["name"])
+    return Client(data["name"], data["uuid"], int(data["money"]), password)
+
+def order(ticker: str, user_uuid: str, side: str, quantity: int):
+    new_order = Order(ticker, user_uuid, quantity)
+    url = f"{os.environ['BROKER_URL']}/user/{side.lower()}"
+    r = requests.post(url, json=asdict(new_order), headers=HEADERS)
+    if not r.ok:
+        print("Error:", r.json().get("detail", r.text))
+        return
+    print(f"{side} order confirmed:", r.json())
+
+def showMoney(user_uuid: str):
+    url = f"{os.environ['BROKER_URL']}/user/{user_uuid}/money"
+    r = requests.get(url, headers=HEADERS)
+    r.raise_for_status()
+    print("Money:", r.json()["money"])
+
+def showHoldings(user_uuid: str):
+    url = f"{os.environ['BROKER_URL']}/user/{user_uuid}/holdings"
+    r = requests.get(url, headers=HEADERS)
+    r.raise_for_status()
+    holdings = r.json()
+    if not holdings:
+        print("You own no stocks.")
+        return
+    for h in holdings:
+        print(h["ticker"], h["quantity"])
+
+def listStocks():
+    response = requests.get(f"{os.environ['EXCHANGE_URL']}/api/v1/stocks")
+    response.raise_for_status()
+    stocks = response.json()
+    if not stocks:
+        print("No stocks listed.")
+        return
+    for s in stocks:
+        print(s["ticker"], s["name"], s["last_price"])
+
+HELP_TEXT = """Commands:
+  LS                      list stocks
+  BUY <TICKER> <QTY>      buy stock
+  SELL <TICKER> <QTY>     sell stock
+  MONEY                   show your money
+  HOLDINGS                show stocks you own
+  HELP                    show this list
+  QUIT                    exit"""
+
+def main():
+    client = None
+    while client is None:
+        choice = input("Sign in or Create account? [S/C] ").strip().upper()
+        if choice == "C":
+            client = initClient()
+        elif choice == "S":
+            client = signInClient()
+        else:
+            print("Type S or C.")
+    print("Type HELP for commands.")
+
+    while True:
+        parts = input(client.name + "> ").strip().upper().split()
+        if not parts:
+            continue
+        cmd = parts[0]
+
+        if cmd == "LS":
+            listStocks()
+        elif cmd in ("BUY", "SELL"):
+            try:
+                _, ticker, qty = parts
+                qty = int(qty)
+            except ValueError:
+                print(f"Usage: {cmd} <TICKER> <QTY>")
+                continue
+            order(ticker, client.uuid, cmd, qty)
+
+        elif cmd == "MONEY":
+            showMoney(client.uuid)
+
+        elif cmd == "HOLDINGS":
+                    showHoldings(client.uuid)
+
+        elif cmd == "HELP":
+            print(HELP_TEXT)
+
+            
+        elif cmd == "QUIT":
+            break
+        else:
+            print("Unknown command. Type HELP for the list.")
+    return
+            
+
+main()

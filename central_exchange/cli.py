@@ -3,11 +3,9 @@ import sys
 import code
 from models import Broker, Order, Stock, Trade
 
-try: 
-    db.init_db
-except:
-    print("Could not init the db")
-    
+db.init_db()
+
+
 def main():
     args = sys.argv[1:]
     
