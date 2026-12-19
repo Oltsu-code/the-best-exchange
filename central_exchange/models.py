@@ -6,13 +6,15 @@ from db import get_conn
 OrderSide = Literal["BUY", "SELL"]
 OrderStatus = Literal["OPEN", "FILLED", "CANCELLED"]
 
-
+# broker data class 
+# a broker is created with the cli or Broker.create in code
 @dataclass
 class Broker:
-    id: int
-    name: str
-    api_key: str
+    id: int       # id of the broker
+    name: str     # readable name of the broker
+    api_key: str  # api key to talk with the broker
 
+    # create a broker and write it to the db
     @classmethod
     def create(cls, name: str, api_key: str | None = None) -> "Broker":
         key = api_key or secrets.token_hex(24)
@@ -23,12 +25,16 @@ class Broker:
             ).fetchone()
         return cls(**row)
 
+    # get a broker by id
+    # return null if none found
     @classmethod
     def get(cls, broker_id: int) -> "Broker | None":
         with get_conn() as conn:
             row = conn.execute("SELECT * FROM brokers WHERE id = ?", (broker_id,)).fetchone()
         return cls(**row) if row else None
 
+    # get a broker by api key
+    # return null if none found
     @classmethod
     def get_by_api_key(cls, api_key: str) -> "Broker | None":
         with get_conn() as conn:
@@ -36,12 +42,15 @@ class Broker:
         return cls(**row) if row else None
 
 
+# stock data class
+# a stock is created with the cli tool or with Stock.create in code
 @dataclass
 class Stock:
-    ticker: str
-    name: str
-    last_price: int = 0
+    ticker: str            # the ticker of the stock
+    name: str              # the name of the stock
+    last_price: int = 0    # the last price of the stock
 
+    # create a stock
     @classmethod
     def create(cls, ticker: str, name: str, last_price: int = 0) -> "Stock":
         with get_conn() as conn:
@@ -51,6 +60,7 @@ class Stock:
             ).fetchone()
         return cls(**row)
 
+    # get a stock by ticker
     @classmethod
     def get(cls, ticker: str) -> "Stock | None":
         with get_conn() as conn:
@@ -60,12 +70,14 @@ class Stock:
             ).fetchone()
         return cls(**row) if row else None
 
+    # get all the stocks ordered alphabetically by the ticker
     @classmethod
     def all(cls) -> list["Stock"]:
         with get_conn() as conn:
             rows = conn.execute("SELECT * FROM stocks ORDER BY ticker").fetchall()
         return [cls(**r) for r in rows]
 
+    # update the last price for a stock
     def update_price(self, new_price: int) -> None:
         self.last_price = new_price
         with get_conn() as conn:
@@ -75,6 +87,7 @@ class Stock:
             )
 
 
+# the order data class created with the cli tool or with Order.create in code
 @dataclass
 class Order:
     id: int
@@ -92,6 +105,7 @@ class Order:
     def remaining_quantity(self) -> int:
         return self.quantity - self.filled_quantity
 
+    # create a Order and write it to thve db
     @classmethod
     def create(
         cls,
@@ -104,7 +118,7 @@ class Order:
     ) -> "Order":
         with get_conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            row = conn.execute(
+            row = conn.execute( # write the order to db
                 """
                 INSERT INTO orders (broker_id, broker_order_ref, ticker, side, price, quantity)
                 VALUES (?, ?, ?, ?, ?, ?)
@@ -115,7 +129,7 @@ class Order:
             order = cls(**row)
             remaining = order.quantity
             if order.side == "BUY":
-                matches = conn.execute(
+                matches = conn.execute( # check matching orders (selling)
                     """
                     SELECT * FROM orders
                     WHERE ticker = ? AND side = 'SELL' AND status = 'OPEN' AND price <= ?
@@ -124,7 +138,7 @@ class Order:
                     (order.ticker, order.price),
                 ).fetchall()
             else:
-                matches = conn.execute(
+                matches = conn.execute( # check matching orders (buying)
                     """
                     SELECT * FROM orders
                     WHERE ticker = ? AND side = 'BUY' AND status = 'OPEN' AND price >= ?
@@ -136,7 +150,8 @@ class Order:
             for match_row in matches:
                 if remaining == 0:
                     break
-
+                
+                # do the trade if it matches
                 resting_order = cls(**match_row)
                 fill_quantity = min(remaining, resting_order.remaining_quantity)
                 conn.execute(
@@ -157,6 +172,7 @@ class Order:
                     (resting_order.price, order.ticker),
                 )
 
+                # figure out if the order is filled yet or not
                 order.filled_quantity += fill_quantity
                 resting_order.filled_quantity += fill_quantity
                 remaining -= fill_quantity
@@ -174,12 +190,14 @@ class Order:
                 )
         return order
 
+    # get an order by id
     @classmethod
     def get(cls, order_id: int) -> "Order | None":
         with get_conn() as conn:
             row = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
         return cls(**row) if row else None
 
+    # get open orders by ticker and order side
     @classmethod
     def get_open(cls, ticker: str, side: OrderSide | None = None) -> list["Order"]:
         ticker = ticker.upper()
@@ -213,6 +231,7 @@ class Order:
                 ).fetchall()
         return [cls(**r) for r in rows]
 
+    # cancel an order
     def cancel(self) -> None:
         with get_conn() as conn:
             cursor = conn.execute(
@@ -226,22 +245,23 @@ class Order:
 
 @dataclass
 class Trade:
-    id: int
-    ticker: str
+    id: int                         # id of the trade
+    ticker: str                     # ticker of the stock the trade happened for
     buy_order_id: int
     sell_order_id: int
-    price: int
-    quantity: int
-    executed_at: str | None = None
-
+    price: int                      # price agreed on for the trade
+    quantity: int                   # amount of stocks traded
+    executed_at: str | None = None  # time of the trade
+    
+    # create a trade and write it to the db
     @classmethod
     def create(
         cls,
-        ticker: str,
-        buy_order_id: int,
-        sell_order_id: int,
-        price: int,
-        quantity: int,
+        ticker: str,        # the ticker of the stock the trade happened for
+        buy_order_id: int,  # the buy order id
+        sell_order_id: int, # the sell order id
+        price: int,         # the price agreed on the trade
+        quantity: int,      # the amount of stocks traded
     ) -> "Trade":
         with get_conn() as conn:
             row = conn.execute(
@@ -253,7 +273,7 @@ class Trade:
                 (ticker.upper(), buy_order_id, sell_order_id, price, quantity),
             ).fetchone()
         return cls(**row)
-
+        
     @classmethod
     def recent(cls, ticker: str, limit: int = 50) -> list["Trade"]:
         with get_conn() as conn:
