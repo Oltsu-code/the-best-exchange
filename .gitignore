@@ -27,9 +27,17 @@ __pycache__/
 # OS & editor junk
 .DS_Store
 Thumbs.db
-.vscode/*
-!.vscode/settings.json
-!.vscode/extensions.json
+.vscode/
+.idea/
+*.swp
+
+# Build, test & logs
+build/
+dist/
+*.egg-info/
+.coverage
+htmlcov/
+*.log
 
 # Local data
 data/
