@@ -203,6 +203,16 @@ class Order:
             row = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
         return cls(**row) if row else None
 
+    # find a prior submission so a broker can safely retry after a lost response
+    @classmethod
+    def get_by_reference(cls, broker_id: int, broker_order_ref: str) -> "Order | None":
+        with get_conn() as conn:
+            row = conn.execute(
+                "SELECT * FROM orders WHERE broker_id = ? AND broker_order_ref = ?",
+                (broker_id, broker_order_ref),
+            ).fetchone()
+        return cls(**row) if row else None
+
     # get open orders by ticker and order side
     @classmethod
     def get_open(cls, ticker: str, side: OrderSide | None = None) -> list["Order"]:

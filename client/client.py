@@ -1,194 +1,201 @@
-from dataclasses import dataclass, asdict
+import json
 import os
-from uuid import uuid4
-import requests
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote, urlsplit
+from urllib.request import Request, urlopen
+from uuid import UUID, uuid4
 
-@dataclass
-class Client: 
-    name: str           # Client Name
-    uuid: str           # Client UUID
-    money: int          # Client Money
-    password: str       # Client Password
-
-@dataclass
-class Order:
-    ticker: str         # Order Ticker
-    user_uuid: str      # User UUID
-    quantity: int       # Share quantity
-    price: int          # Price of Ticker
-
-@dataclass          
-class signInRequest:
-    name: str           # Name of user
-    password: str       # Password of user
-
-def generateUUID() -> str:
-    return str(uuid4())
-
-def getClientCredentials():
-    name = input("nimi: ")
-    password = input("password: ")
-    money = input("raha: ")
-    return [name, money, password]
-
-# Don't have to manually load env
 from dotenv import load_dotenv
+
 load_dotenv()
 
-HEADERS = {"Broker-API-Key": os.environ["BROKER_API_KEY"]}
+BROKER_URL = (os.getenv("BROKER_URL") or "http://localhost:8001").rstrip("/")
+EXCHANGE_URL = (os.getenv("EXCHANGE_URL") or "http://localhost:8080").rstrip("/")
+BROKER_API_KEY = os.getenv("BROKER_API_KEY", "")
+INDEX_HTML = Path(__file__).with_name("index.html")
 
-def initClient() -> Client | None: 
-    name, money, password = getClientCredentials()
+
+def api_request(method, url, payload=None, headers=None):
+    request_headers = {"Accept": "application/json"}
+    if headers:
+        request_headers.update(headers)
+    if payload is not None:
+        request_headers["Content-Type"] = "application/json"
+
+    request = Request(
+        url,
+        data=json.dumps(payload).encode("utf-8") if payload is not None else None,
+        headers=request_headers,
+        method=method,
+    )
+
     try:
-        money = int(money)
-    except ValueError:
-        print("Money must be a whole number.")
-        return None
+        with urlopen(request, timeout=10) as response:
+            body = response.read()
+            return response.status, json.loads(body) if body else {}
+    except HTTPError as error:
+        body = error.read()
+        try:
+            data = json.loads(body)
+            detail = data.get("detail", body.decode("utf-8")) if isinstance(data, dict) else data
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            detail = body.decode("utf-8", errors="replace")
+        return error.code, {"detail": detail}
+    except URLError:
+        return 502, {"detail": "Cannot reach the service."}
+    except json.JSONDecodeError:
+        return 502, {"detail": "The service returned invalid JSON."}
 
-    client = Client(name, generateUUID(), money, password)
-    url = f"{os.environ['BROKER_URL']}/user/new"
-    try:
-        r = requests.post(url, json=asdict(client), headers=HEADERS, timeout=10)
-    except requests.exceptions.RequestException:
-        print("Can't reach the broker. Is it running?")
-        return None
 
-    if not r.ok:
-        print("Error:", r.text)
-        return None
+class ClientHandler(BaseHTTPRequestHandler):
+    def send_json(self, status, data):
+        body = json.dumps(data).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
-    print("Account created.")
-    return client
+    def read_json(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        if not length:
+            return {}
+        payload = json.loads(self.rfile.read(length))
+        if not isinstance(payload, dict):
+            raise ValueError("JSON body must be an object")
+        return payload
 
-def signInClient() -> Client | None:
-    name = input("Name: ")
-    password = input("Password: ")
-    url = f"{os.environ['BROKER_URL']}/user/signin"
-    try:
-        r = requests.post(url, json=asdict(signInRequest(name, password)), headers=HEADERS, timeout=10)
-    except requests.exceptions.RequestException:
-        print("Can't reach the broker. Is it running?")
-        return None
+    def do_GET(self):
+        path = urlsplit(self.path).path
+        if path == "/":
+            body = INDEX_HTML.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
 
-    if r.status_code == 401:
-        print("Wrong name or password.")
-        return None
-    if not r.ok:
-        print("Error:", r.text)
-        return None
+        broker_headers = {"Broker-API-Key": BROKER_API_KEY}
+        if path == "/api/stocks":
+            status, data = api_request("GET", f"{EXCHANGE_URL}/api/v1/stocks")
+            self.send_json(status, data)
+            return
 
-    data = r.json()
-    print("Signed in as", data["name"])
-    return Client(data["name"], data["uuid"], int(data["money"]), password)
+        parts = path.strip("/").split("/")
+        # public market data goes straight to the exchange without broker credentials
+        if len(parts) == 3 and parts[0] == "api" and parts[1] in ("book", "trades"):
+            ticker = quote(parts[2], safe="")
+            status, data = api_request("GET", f"{EXCHANGE_URL}/api/v1/{parts[1]}/{ticker}")
+            self.send_json(status, data)
+            return
 
-def order(ticker: str, user_uuid: str, side: str, quantity: int, price: int):
-    new_order = Order(ticker, user_uuid, quantity, price)
-    url = f"{os.environ['BROKER_URL']}/user/{side.lower()}"
-    r = requests.post(url, json=asdict(new_order), headers=HEADERS) 
-    if not r.ok:
-        print("Error:", r.json().get("detail", r.text))
-        return
-    data = r.json()
-    print(f"{side} order #{data['order_id']}: {data['status']}, filled {data['filled_quantity']}/{data['quantity']} @ {data['price']}") # print the order for debugging
-
-def showMoney(user_uuid: str):
-    url = f"{os.environ['BROKER_URL']}/user/{user_uuid}/money"
-    r = requests.get(url, headers=HEADERS)
-    r.raise_for_status()
-    print("Money:", r.json()["money"])
-
-def showHoldings(user_uuid: str):
-    url = f"{os.environ['BROKER_URL']}/user/{user_uuid}/holdings"
-    r = requests.get(url, headers=HEADERS)
-    r.raise_for_status()
-    holdings = r.json()
-    if not holdings:
-        print("You own no stocks.")
-        return
-    for h in holdings:
-        print(h["ticker"], h["quantity"])
-
-def showOrders(user_uuid: str):
-    url = f"{os.environ['BROKER_URL']}/user/{user_uuid}/orders"
-    r = requests.get(url, headers=HEADERS)
-    r.raise_for_status()
-    orders = r.json()
-    if not orders:
-        print("You have no orders.")
-        return
-    for o in orders:
-        id, side, ticker = o["id"], o["side"], o["ticker"]
-        filled, qty, price, status = o["settled_quantity"], o["quantity"], o["price"], o["status"]
-        print(f"#{id} {side} {ticker} {filled}/{qty} @ {price} {status}")
-
-def listStocks():
-    response = requests.get(f"{os.environ['EXCHANGE_URL']}/api/v1/stocks")
-    response.raise_for_status()
-    stocks = response.json()
-    if not stocks:
-        print("No stocks listed.")
-        return
-    for s in stocks:
-        print(s["ticker"], s["name"], s["last_price"])
-
-HELP_TEXT = """Commands:
-  LS                           list stocks
-  BUY <TICKER> <QTY> <PRICE>   buy stock
-  SELL <TICKER> <QTY> <PRICE>  sell stock
-  MONEY                        show your money
-  HOLDINGS                     show stocks you own
-  ORDERS                       show your orders
-  HELP                         show this list
-  QUIT                         exit"""
-
-def main():
-    client = None
-    while client is None:
-        choice = input("Sign in or Create account? [S/C] ").strip().upper()
-        if choice == "C":
-            client = initClient()
-        elif choice == "S":
-            client = signInClient()
-        else:
-            print("Type S or C.")
-    print("Type HELP for commands.")
-
-    while True:
-        parts = input(client.name + "> ").strip().upper().split()
-        if not parts:
-            continue
-        cmd = parts[0]
-
-        if cmd == "LS":
-            listStocks()
-        elif cmd in ("BUY", "SELL"):
+        if len(parts) == 4 and parts[:2] == ["api", "users"]:
             try:
-                _, ticker, qty, price = parts
-                qty = int(qty)
-                price = int(price)
+                user_uuid = str(UUID(parts[2]))
             except ValueError:
-                print(f"Usage: {cmd} <TICKER> <QTY> <PRICE>")
-                continue
-            order(ticker, client.uuid, cmd, qty, price)
+                self.send_json(404, {"detail": "Not found"})
+                return
 
-        elif cmd == "MONEY":
-            showMoney(client.uuid)
+            endpoints = {"money": "money", "holdings": "holdings", "orders": "orders"}
+            if parts[3] in endpoints:
+                status, data = api_request(
+                    "GET",
+                    f"{BROKER_URL}/user/{user_uuid}/{endpoints[parts[3]]}",
+                    headers=broker_headers,
+                )
+                self.send_json(status, data)
+                return
 
-        elif cmd == "HOLDINGS":
-            showHoldings(client.uuid)
+        self.send_json(404, {"detail": "Not found"})
 
-        elif cmd == "ORDERS":
-            showOrders(client.uuid)
+    def do_POST(self):
+        path = urlsplit(self.path).path
+        try:
+            payload = self.read_json()
+        except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
+            self.send_json(400, {"detail": "Request body must be a JSON object"})
+            return
 
-        elif cmd == "HELP":
-            print(HELP_TEXT)
+        broker_headers = {"Broker-API-Key": BROKER_API_KEY}
 
-            
-        elif cmd == "QUIT":
-            break
-        else:
-            print("Unknown command. Type HELP for the list.")
-    return
-            
+        if path == "/api/accounts":
+            account = {
+                "name": payload.get("name"),
+                "uuid": str(uuid4()),
+                "money": payload.get("money"),
+                "password": payload.get("password"),
+            }
+            status, data = api_request(
+                "POST",
+                f"{BROKER_URL}/user/new",
+                account,
+                broker_headers,
+            )
+            self.send_json(status, {"created": True} if status < 400 else data)
+            return
 
-main()
+        if path == "/api/signin":
+            status, data = api_request(
+                "POST",
+                f"{BROKER_URL}/user/signin",
+                {
+                    "name": payload.get("name"),
+                    "password": payload.get("password"),
+                },
+                broker_headers,
+            )
+            if status < 400:
+                data = {key: data[key] for key in ("name", "uuid", "money")}
+            self.send_json(status, data)
+            return
+
+        parts = path.strip("/").split("/")
+        # account order actions stay behind the broker's API-key check
+        if len(parts) == 6 and parts[:2] == ["api", "users"] and parts[3] == "orders" and parts[5] == "cancel":
+            try:
+                user_uuid = str(UUID(parts[2]))
+                order_id = int(parts[4])
+            except ValueError:
+                self.send_json(404, {"detail": "Not found"})
+                return
+            status, data = api_request(
+                "POST",
+                f"{BROKER_URL}/user/{user_uuid}/orders/{order_id}/cancel",
+                headers=broker_headers,
+            )
+            self.send_json(status, data)
+            return
+
+        if len(parts) == 4 and parts[:2] == ["api", "users"]:
+            try:
+                user_uuid = str(UUID(parts[2]))
+            except ValueError:
+                self.send_json(404, {"detail": "Not found"})
+                return
+
+            side = parts[3]
+            if side in ("buy", "sell"):
+                status, data = api_request(
+                    "POST",
+                    f"{BROKER_URL}/user/{side}",
+                    {
+                        "ticker": str(payload.get("ticker", "")).upper(),
+                        "user_uuid": user_uuid,
+                        "quantity": payload.get("quantity"),
+                        "price": payload.get("price"),
+                    },
+                    broker_headers,
+                )
+                self.send_json(status, data)
+                return
+
+        self.send_json(404, {"detail": "Not found"})
+
+
+if __name__ == "__main__":
+    server = ThreadingHTTPServer(("0.0.0.0", 3000), ClientHandler)
+    print("The Best Exchange client: http://localhost:3000")
+    server.serve_forever()

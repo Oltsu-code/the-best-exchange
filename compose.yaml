@@ -2,6 +2,8 @@ services:
   central-exchange:
     build:
       context: ./central_exchange
+    environment:
+      EXCHANGE_ADMIN_API_KEY: ${EXCHANGE_ADMIN_API_KEY:-}
     ports:
       - "8080:8080"
     volumes:
@@ -15,9 +17,21 @@ services:
     environment:
       BROKER_API_KEY: ${BROKER_API_KEY:?Set BROKER_API_KEY in your environment or .env}
       EXCHANGE_URL: http://central-exchange:8080
-      EXCHANGE_API_KEY: ${EXCHANGE_API_KEY:?Set EXCHANGE_API_KEY}
-      EXCHANGE_BROKER_ID: ${EXCHANGE_BROKER_ID:?Set EXCHANGE_BROKER_ID}
+      EXCHANGE_API_KEY: ${EXCHANGE_API_KEY:-}
+      EXCHANGE_BROKER_ID: ${EXCHANGE_BROKER_ID:-}
     ports:
       - "8001:8001"
     volumes:
       - ./broker/data:/app/data
+
+  client:
+    build:
+      context: ./client
+    depends_on:
+      - broker
+    environment:
+      BROKER_API_KEY: ${BROKER_API_KEY:?Set BROKER_API_KEY in your environment or .env}
+      BROKER_URL: http://broker:8001
+      EXCHANGE_URL: http://central-exchange:8080
+    ports:
+      - "3000:3000"

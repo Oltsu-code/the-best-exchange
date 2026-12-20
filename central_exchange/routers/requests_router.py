@@ -73,6 +73,23 @@ async def create_order(payload: OrderIn, broker: Broker = Depends(current_broker
     if not Stock.get(payload.ticker):
         raise HTTPException(status_code=404, detail="Ticker not found")
 
+    # a retry with the same broker reference returns the original exchange order
+    order = Order.get_by_reference(broker.id, payload.broker_order_ref)
+    if order:
+        if (
+            order.ticker != payload.ticker
+            or order.side != payload.side
+            or order.price != payload.price
+            or order.quantity != payload.quantity
+        ):
+            raise HTTPException(status_code=409, detail="Order reference already used for a different order")
+        return {
+            "success": True,
+            "orderId": order.id,
+            "order": order_response(order),
+            "trades": [trade.__dict__ for trade in Trade.for_order(order.id)],
+        }
+
     order = Order.create(**payload.model_dump())
     return {
         "success": True,

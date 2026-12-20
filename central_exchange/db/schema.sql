@@ -39,3 +39,6 @@ CREATE TABLE IF NOT EXISTS trades (
     FOREIGN KEY (buy_order_id) REFERENCES orders(id),
     FOREIGN KEY (sell_order_id) REFERENCES orders(id)
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_broker_reference
+ON orders (broker_id, broker_order_ref);

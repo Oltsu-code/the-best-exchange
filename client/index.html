@@ -1,0 +1,369 @@
+<!doctype html>
+<html lang="fi">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>The Best Exchange</title>
+    <style>
+      body {
+        max-width: 900px;
+        margin: 40px auto;
+        padding: 0 20px;
+        font-family: Arial, sans-serif;
+      }
+      h1 { margin-bottom: 20px; }
+      section {
+        border: 1px solid #ccc;
+        padding: 16px;
+        margin-bottom: 16px;
+      }
+      input, button {
+        padding: 8px;
+        margin: 4px 4px 4px 0;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      th, td {
+        border-bottom: 1px solid #ddd;
+        padding: 8px;
+        text-align: left;
+      }
+      .hidden { display: none; }
+      #message { min-height: 24px; }
+      .market-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 20px;
+      }
+      button:disabled { opacity: 0.55; }
+      @media (max-width: 640px) {
+        .market-grid { grid-template-columns: 1fr; }
+        body { margin: 20px auto; }
+        input { max-width: 100%; }
+      }
+    </style>
+  </head>
+  <body>
+    <h1>The Best Exchange</h1>
+
+    <section id="auth">
+      <h2>Tili</h2>
+      <input id="name" placeholder="Nimi">
+      <input id="password" type="password" placeholder="Salasana">
+      <input id="money" type="number" min="0" step="any" placeholder="Aloitus raha">
+      <button id="signin">Kirjaudu Sisään</button>
+      <button id="create">Luo Tili</button>
+    </section>
+
+    <section id="app" class="hidden">
+      <p id="logged-in"></p>
+      <p><strong>Raha:</strong> <span id="balance">-</span></p>
+
+      <h2>Markkinat</h2>
+      <button id="refresh">Päivitä</button>
+      <table>
+        <thead>
+          <tr><th>pörssinauhaa</th><th>Nimi</th><th>Hinta</th></tr>
+        </thead>
+        <tbody id="stocks"></tbody>
+      </table>
+
+      <div class="market-grid">
+        <div>
+          <h3>Ostotoimeksiannot</h3>
+          <table>
+            <thead><tr><th>Hinta</th><th>Määrä</th><th>Toimeksiantoja</th></tr></thead>
+            <tbody id="buy-book"></tbody>
+          </table>
+        </div>
+        <div>
+          <h3>Myyntitoimeksiannot</h3>
+          <table>
+            <thead><tr><th>Hinta</th><th>Määrä</th><th>Toimeksiantoja</th></tr></thead>
+            <tbody id="sell-book"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <h3>Toteutuneet kaupat</h3>
+      <table>
+        <thead><tr><th>Aika</th><th>Hinta</th><th>Määrä</th></tr></thead>
+        <tbody id="trades"></tbody>
+      </table>
+
+      <h2>Kaupankäynti</h2>
+      <input id="ticker" placeholder="Pörssinauhaa">
+      <input id="quantity" type="number" min="1" placeholder="Määrä">
+      <input id="price" type="number" min="1" step="1" placeholder="Hintaraja">
+      <button id="buy">Osta</button>
+      <button id="sell">Myy</button>
+
+      <h2>Pääoma</h2>
+      <ul id="holdings"></ul>
+
+      <h2>Toimeksiannot</h2>
+      <ul id="orders"></ul>
+      <button id="signout">Kirjaudu Ulos</button>
+    </section>
+
+    <p id="message"></p>
+
+    <script>
+      let currentUser = null;
+      let marketRefreshTimer = null;
+
+      async function api(path, options = {}) {
+        const response = await fetch(path, {
+          ...options,
+          headers: { "Content-Type": "application/json", ...(options.headers || {}) }
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          throw new Error(data.detail || "Pyyntö epäonnistui.");
+        }
+        return data;
+      }
+
+      function showMessage(text) {
+        document.getElementById("message").textContent = text;
+      }
+
+      function orderSideLabel(side) {
+        return side === "BUY" ? "Osto" : "Myynti";
+      }
+
+      function orderStatusLabel(status) {
+        const labels = {
+          OPEN: "Avoin",
+          FILLED: "Täytetty",
+          CANCELLED: "Peruutettu",
+          PARTIAL: "Osittain täytetty"
+        };
+        return labels[status] || "Tuntematon";
+      }
+
+      function showError(error) {
+        const message = error.message || "";
+        let translated = "Pyyntö epäonnistui. Yritä uudelleen.";
+
+        if (message.startsWith("Not enough available money")) {
+          translated = "Käytettävissä oleva rahamäärä ei riitä toimeksiantoon.";
+        } else if (message.startsWith("Not enough available ") || message.startsWith("You only own")) {
+          translated = "Käytettävissä olevat osakkeet eivät riitä myyntiin.";
+        } else if (message.startsWith("Exchange integration is not configured")) {
+          translated = "Pörssiyhteyttä ei ole määritetty. Kaupankäynti ei ole käytössä.";
+        } else if (message.startsWith("Exchange unreachable")) {
+          translated = "Pörssiin ei saada yhteyttä.";
+        } else if (message.startsWith("Ticker not found")) {
+          translated = "Osaketta ei löydy.";
+        } else if (message.startsWith("Wrong name or password")) {
+          translated = "Virheellinen käyttäjänimi tai salasana.";
+        } else if (message.startsWith("User not found")) {
+          translated = "Käyttäjää ei löydy.";
+        } else if (message.startsWith("Only open orders can be cancelled")) {
+          translated = "Vain avoimen toimeksiannon voi peruuttaa.";
+        } else if (message.startsWith("Exchange rejected order")) {
+          translated = "Pörssi hylkäsi toimeksiannon.";
+        }
+
+        showMessage(`Virhe: ${translated}`);
+      }
+
+      async function refreshUser() {
+        if (!currentUser) return;
+        const [balance, holdings, orders] = await Promise.all([
+          api(`/api/users/${currentUser.uuid}/money`),
+          api(`/api/users/${currentUser.uuid}/holdings`),
+          api(`/api/users/${currentUser.uuid}/orders`)
+        ]);
+        document.getElementById("balance").textContent =
+          `${balance.money} (käytettävissä ${balance.available_money}, varattu ${balance.reserved_money})`;
+
+        const list = document.getElementById("holdings");
+        list.replaceChildren();
+        if (holdings.length === 0) {
+          const item = document.createElement("li");
+          item.textContent = "Ei osakkeita";
+          list.appendChild(item);
+        } else {
+          holdings.forEach(item => {
+            const li = document.createElement("li");
+            li.textContent = `${item.ticker}: ${item.quantity} (käytettävissä ${item.available_quantity}, varattu ${item.reserved_quantity})`;
+            list.appendChild(li);
+          });
+        }
+
+        const orderList = document.getElementById("orders");
+        orderList.replaceChildren();
+        if (orders.length === 0) {
+          const item = document.createElement("li");
+          item.textContent = "Ei toimeksiantoja";
+          orderList.appendChild(item);
+        }
+        orders.forEach(order => {
+          const li = document.createElement("li");
+          li.textContent =
+            `#${order.id} ${orderSideLabel(order.side)} ${order.ticker}: ` +
+            `${order.filled_quantity}/${order.quantity} täytetty @ ${order.price} (${orderStatusLabel(order.status)})`;
+          if (order.status === "OPEN") {
+            const cancel = document.createElement("button");
+            cancel.textContent = "Peruuta";
+            cancel.addEventListener("click", () => cancelOrder(order.id));
+            li.append(" ", cancel);
+          }
+          orderList.appendChild(li);
+        });
+      }
+
+      async function refreshStocks() {
+        const stocks = await api("/api/stocks");
+        const table = document.getElementById("stocks");
+        table.replaceChildren();
+        stocks.forEach(stock => {
+          const row = document.createElement("tr");
+          [stock.ticker, stock.name, stock.last_price].forEach(value => {
+            const cell = document.createElement("td");
+            cell.textContent = value;
+            row.appendChild(cell);
+          });
+          row.addEventListener("click", () => {
+            document.getElementById("ticker").value = stock.ticker;
+            refreshMarket(stock.ticker).catch(showError);
+          });
+          table.appendChild(row);
+        });
+        const selectedTicker = document.getElementById("ticker").value || stocks[0]?.ticker;
+        if (selectedTicker) {
+          document.getElementById("ticker").value = selectedTicker;
+          await refreshMarket(selectedTicker);
+        }
+      }
+
+      function setRows(tableId, rows, columns, emptyText) {
+        const table = document.getElementById(tableId);
+        table.replaceChildren();
+        if (rows.length === 0) {
+          const row = document.createElement("tr");
+          const cell = document.createElement("td");
+          cell.colSpan = columns.length;
+          cell.textContent = emptyText;
+          row.appendChild(cell);
+          table.appendChild(row);
+          return;
+        }
+        rows.forEach(item => {
+          const row = document.createElement("tr");
+          columns.forEach(column => {
+            const cell = document.createElement("td");
+            cell.textContent = column(item);
+            row.appendChild(cell);
+          });
+          table.appendChild(row);
+        });
+      }
+
+      async function refreshMarket(ticker) {
+        if (!ticker) return;
+        const encodedTicker = encodeURIComponent(ticker.trim().toUpperCase());
+        const [book, trades] = await Promise.all([
+          api(`/api/book/${encodedTicker}`),
+          api(`/api/trades/${encodedTicker}`)
+        ]);
+        setRows("buy-book", book.buys, [
+          item => item.price, item => item.quantity, item => item.orders
+        ], "Ei ostotoimeksiantoja");
+        setRows("sell-book", book.sells, [
+          item => item.price, item => item.quantity, item => item.orders
+        ], "Ei myyntitoimeksiantoja");
+        setRows("trades", trades, [
+          item => item.executed_at || "-", item => item.price, item => item.quantity
+        ], "Ei toteutuneita kauppoja");
+      }
+
+      async function signin() {
+        const name = document.getElementById("name").value;
+        const password = document.getElementById("password").value;
+        currentUser = await api("/api/signin", {
+          method: "POST",
+          body: JSON.stringify({ name, password })
+        });
+        document.getElementById("auth").classList.add("hidden");
+        document.getElementById("app").classList.remove("hidden");
+        document.getElementById("logged-in").textContent = `Kirjautunut käyttäjänä ${currentUser.name}`;
+        showMessage("");
+        await refreshStocks();
+        await refreshUser();
+        if (marketRefreshTimer) clearInterval(marketRefreshTimer);
+        // refresh public market data while the account view is open
+        marketRefreshTimer = setInterval(() => {
+          refreshMarket(document.getElementById("ticker").value)
+            .catch(showError);
+        }, 5000);
+      }
+
+      async function createAccount() {
+        const name = document.getElementById("name").value;
+        const password = document.getElementById("password").value;
+        const moneyValue = document.getElementById("money").value;
+        const money = Number(moneyValue);
+        if (!name || !password || moneyValue === "" || !Number.isFinite(money) || money < 0) {
+          throw new Error("Täytä nimi, salasana ja alkupääoma.");
+        }
+        await api("/api/accounts", {
+          method: "POST",
+          body: JSON.stringify({ name, password, money })
+        });
+        showMessage("Tili luotu. voit nyt kirjautua sisään");
+      }
+
+      async function trade(side) {
+        const ticker = document.getElementById("ticker").value;
+        const quantity = Number(document.getElementById("quantity").value);
+        const price = Number(document.getElementById("price").value);
+        if (!ticker || !Number.isInteger(quantity) || quantity < 1 ||
+            !Number.isInteger(price) || price < 1) {
+          throw new Error("Anna osaketunnus, kokonaislukumäärä ja positiivinen kokonaislukuhinta.");
+        }
+        const result = await api(`/api/users/${currentUser.uuid}/${side.toLowerCase()}`, {
+          method: "POST",
+          body: JSON.stringify({ ticker, quantity, price })
+        });
+        showMessage(`${orderSideLabel(side)}: ${result.filled_quantity}/${result.quantity} toteutui (${orderStatusLabel(result.status)})`);
+        await refreshMarket(ticker);
+        await refreshUser();
+      }
+
+      async function cancelOrder(orderId) {
+        const result = await api(`/api/users/${currentUser.uuid}/orders/${orderId}/cancel`, { method: "POST" });
+        showMessage(result.message
+          ? "Peruutettu paikallisesti; toimeksiantoa ei lähetetty pörssiin."
+          : (result.cancelled
+          ? `Toimeksianto #${orderId} peruutettu`
+          : `Toimeksianto #${orderId}: ${orderStatusLabel(result.status)}`));
+        await refreshUser();
+        await refreshMarket(document.getElementById("ticker").value);
+      }
+
+      document.getElementById("signin").addEventListener("click", () =>
+        signin().catch(showError));
+      document.getElementById("create").addEventListener("click", () =>
+        createAccount().catch(showError));
+      document.getElementById("refresh").addEventListener("click", () =>
+        Promise.all([refreshStocks(), refreshUser()]).catch(showError));
+      document.getElementById("buy").addEventListener("click", () =>
+        trade("BUY").catch(showError));
+      document.getElementById("sell").addEventListener("click", () =>
+        trade("SELL").catch(showError));
+      document.getElementById("signout").addEventListener("click", () => {
+        if (marketRefreshTimer) clearInterval(marketRefreshTimer);
+        marketRefreshTimer = null;
+        currentUser = null;
+        document.getElementById("app").classList.add("hidden");
+        document.getElementById("auth").classList.remove("hidden");
+        showMessage("");
+      });
+    </script>
+  </body>
+</html>
