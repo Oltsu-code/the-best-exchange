@@ -1,10 +1,14 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Security
+from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, Field, field_validator
 from models import Broker, Order, OrderSide, Stock, Trade
 
 router = APIRouter(prefix="/api/v1", tags=["orders"])
 
-class OrderIn(BaseModel):
+api_key_header = APIKeyHeader(name="Exchange-API-Key")
+
+
+class OrderIn(BaseModel): 
     broker_id: int = Field(gt=0)
     broker_order_ref: str = Field(min_length=1)
     ticker: str = Field(min_length=1, max_length=20)
@@ -44,10 +48,28 @@ def order_response(order: Order) -> dict:
     }
 
 
+# authentication: the Exchange-API-Key header identifies which broker is calling,
+# so the broker is taken from the key and never trusted from the request body
+def current_broker(api_key: str = Security(api_key_header)) -> Broker:
+    broker = Broker.get_by_api_key(api_key)
+    if not broker:
+        raise HTTPException(status_code=401, detail="Invalid API key")
+    return broker
+
+
+# authorization: a broker may only touch its own orders; foreign orders return 404,
+# the same as missing ones, so brokers can't discover each other's order ids
+def own_order(order_id: int, broker: Broker = Depends(current_broker)) -> Order:
+    order = Order.get(order_id)
+    if not order or order.broker_id != broker.id:
+        raise HTTPException(status_code=404, detail="Order not found")
+    return order
+
+
 @router.post("/order")
-async def create_order(payload: OrderIn):
-    if not Broker.get(payload.broker_id):
-        raise HTTPException(status_code=404, detail="Broker not found")
+async def create_order(payload: OrderIn, broker: Broker = Depends(current_broker)):
+    if payload.broker_id != broker.id:
+        raise HTTPException(status_code=403, detail="Key does not belong to this broker")
     if not Stock.get(payload.ticker):
         raise HTTPException(status_code=404, detail="Ticker not found")
 
@@ -59,26 +81,19 @@ async def create_order(payload: OrderIn):
         "trades": [trade.__dict__ for trade in Trade.for_order(order.id)],
     }
 
+
 @router.get("/order/{order_id}")
-async def get_order(order_id: int):
-    order = Order.get(order_id)
-    if not order:
-        raise HTTPException(status_code=404, detail="Order not found")
+async def get_order(order: Order = Depends(own_order)):
     return order_response(order)
 
 
 @router.get("/order/{order_id}/trades")
-async def get_order_trades(order_id: int):
-    if not Order.get(order_id):
-        raise HTTPException(status_code=404, detail="Order not found")
-    return [trade.__dict__ for trade in Trade.for_order(order_id)]
+async def get_order_trades(order: Order = Depends(own_order)):
+    return [trade.__dict__ for trade in Trade.for_order(order.id)]
 
 
 @router.post("/order/{order_id}/cancel")
-async def cancel_order(order_id: int):
-    order = Order.get(order_id)
-    if not order:
-        raise HTTPException(status_code=404, detail="Order not found")
+async def cancel_order(order: Order = Depends(own_order)):
     try:
         order.cancel()
     except ValueError as exc:

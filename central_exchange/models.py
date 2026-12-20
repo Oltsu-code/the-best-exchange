@@ -117,6 +117,8 @@ class Order:
         quantity: int,
     ) -> "Order":
         with get_conn() as conn:
+            # take the write lock now so two orders can't match against the same
+            # resting order at once; everything below commits or rolls back together
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute( # write the order to db
                 """
@@ -127,7 +129,10 @@ class Order:
                 (broker_id, broker_order_ref, ticker.upper(), side.upper(), price, quantity),
             ).fetchone()
             order = cls(**row)
-            remaining = order.quantity
+            remaining = order.quantity  # shares of this new order still unmatched
+            # price-time priority: a buy takes the cheapest sells first, a sell takes
+            # the highest-priced buys first; ties go to the oldest order (created_at, id)
+            # the price filter means orders only match if the prices cross
             if order.side == "BUY":
                 matches = conn.execute( # check matching orders (selling)
                     """
@@ -147,6 +152,7 @@ class Order:
                     (order.ticker, order.price),
                 ).fetchall()
 
+            # walk the best matches until this order is filled or nothing else crosses
             for match_row in matches:
                 if remaining == 0:
                     break
@@ -163,11 +169,11 @@ class Order:
                         order.ticker,
                         order.id if order.side == "BUY" else resting_order.id,
                         resting_order.id if order.side == "BUY" else order.id,
-                        resting_order.price,
+                        resting_order.price,  # trades happen at the resting order's price, not the new order's
                         fill_quantity,
                     ),
                 )
-                conn.execute(
+                conn.execute(  # last_price always follows the most recent trade
                     "UPDATE stocks SET last_price = ? WHERE ticker = ?",
                     (resting_order.price, order.ticker),
                 )
@@ -234,6 +240,8 @@ class Order:
     # cancel an order
     def cancel(self) -> None:
         with get_conn() as conn:
+            # the status = 'OPEN' check stops filled or already-cancelled orders being
+            # cancelled; rowcount 0 below means nothing matched. partial fills are kept
             cursor = conn.execute(
                 "UPDATE orders SET status = 'CANCELLED' WHERE id = ? AND status = 'OPEN'",
                 (self.id,),

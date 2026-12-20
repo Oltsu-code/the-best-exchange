@@ -5,21 +5,22 @@ import requests
 
 @dataclass
 class Client: 
-    name: str
-    uuid: str
-    money: int
-    password: str
+    name: str           # Client Name
+    uuid: str           # Client UUID
+    money: int          # Client Money
+    password: str       # Client Password
 
 @dataclass
 class Order:
-    ticker: str
-    user_uuid: str
-    quantity: int
+    ticker: str         # Order Ticker
+    user_uuid: str      # User UUID
+    quantity: int       # Share quantity
+    price: int          # Price of Ticker
 
-@dataclass
+@dataclass          
 class signInRequest:
-    name: str
-    password: str
+    name: str           # Name of user
+    password: str       # Password of user
 
 def generateUUID() -> str:
     return str(uuid4())
@@ -30,12 +31,13 @@ def getClientCredentials():
     money = input("raha: ")
     return [name, money, password]
 
+# Don't have to manually load env
 from dotenv import load_dotenv
 load_dotenv()
 
 HEADERS = {"Broker-API-Key": os.environ["BROKER_API_KEY"]}
 
-def initClient() -> Client | None:
+def initClient() -> Client | None: 
     name, money, password = getClientCredentials()
     try:
         money = int(money)
@@ -79,14 +81,15 @@ def signInClient() -> Client | None:
     print("Signed in as", data["name"])
     return Client(data["name"], data["uuid"], int(data["money"]), password)
 
-def order(ticker: str, user_uuid: str, side: str, quantity: int):
-    new_order = Order(ticker, user_uuid, quantity)
+def order(ticker: str, user_uuid: str, side: str, quantity: int, price: int):
+    new_order = Order(ticker, user_uuid, quantity, price)
     url = f"{os.environ['BROKER_URL']}/user/{side.lower()}"
-    r = requests.post(url, json=asdict(new_order), headers=HEADERS)
+    r = requests.post(url, json=asdict(new_order), headers=HEADERS) 
     if not r.ok:
         print("Error:", r.json().get("detail", r.text))
         return
-    print(f"{side} order confirmed:", r.json())
+    data = r.json()
+    print(f"{side} order #{data['order_id']}: {data['status']}, filled {data['filled_quantity']}/{data['quantity']} @ {data['price']}") # print the order for debugging
 
 def showMoney(user_uuid: str):
     url = f"{os.environ['BROKER_URL']}/user/{user_uuid}/money"
@@ -105,6 +108,19 @@ def showHoldings(user_uuid: str):
     for h in holdings:
         print(h["ticker"], h["quantity"])
 
+def showOrders(user_uuid: str):
+    url = f"{os.environ['BROKER_URL']}/user/{user_uuid}/orders"
+    r = requests.get(url, headers=HEADERS)
+    r.raise_for_status()
+    orders = r.json()
+    if not orders:
+        print("You have no orders.")
+        return
+    for o in orders:
+        id, side, ticker = o["id"], o["side"], o["ticker"]
+        filled, qty, price, status = o["settled_quantity"], o["quantity"], o["price"], o["status"]
+        print(f"#{id} {side} {ticker} {filled}/{qty} @ {price} {status}")
+
 def listStocks():
     response = requests.get(f"{os.environ['EXCHANGE_URL']}/api/v1/stocks")
     response.raise_for_status()
@@ -116,13 +132,14 @@ def listStocks():
         print(s["ticker"], s["name"], s["last_price"])
 
 HELP_TEXT = """Commands:
-  LS                      list stocks
-  BUY <TICKER> <QTY>      buy stock
-  SELL <TICKER> <QTY>     sell stock
-  MONEY                   show your money
-  HOLDINGS                show stocks you own
-  HELP                    show this list
-  QUIT                    exit"""
+  LS                           list stocks
+  BUY <TICKER> <QTY> <PRICE>   buy stock
+  SELL <TICKER> <QTY> <PRICE>  sell stock
+  MONEY                        show your money
+  HOLDINGS                     show stocks you own
+  ORDERS                       show your orders
+  HELP                         show this list
+  QUIT                         exit"""
 
 def main():
     client = None
@@ -146,18 +163,22 @@ def main():
             listStocks()
         elif cmd in ("BUY", "SELL"):
             try:
-                _, ticker, qty = parts
+                _, ticker, qty, price = parts
                 qty = int(qty)
+                price = int(price)
             except ValueError:
-                print(f"Usage: {cmd} <TICKER> <QTY>")
+                print(f"Usage: {cmd} <TICKER> <QTY> <PRICE>")
                 continue
-            order(ticker, client.uuid, cmd, qty)
+            order(ticker, client.uuid, cmd, qty, price)
 
         elif cmd == "MONEY":
             showMoney(client.uuid)
 
         elif cmd == "HOLDINGS":
-                    showHoldings(client.uuid)
+            showHoldings(client.uuid)
+
+        elif cmd == "ORDERS":
+            showOrders(client.uuid)
 
         elif cmd == "HELP":
             print(HELP_TEXT)

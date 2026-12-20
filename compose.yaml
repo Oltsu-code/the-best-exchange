@@ -10,8 +10,13 @@ services:
   broker:
     build:
       context: ./broker
+    depends_on:
+      - central-exchange
     environment:
       BROKER_API_KEY: ${BROKER_API_KEY:?Set BROKER_API_KEY in your environment or .env}
+      EXCHANGE_URL: http://central-exchange:8080
+      EXCHANGE_API_KEY: ${EXCHANGE_API_KEY:?Set EXCHANGE_API_KEY}
+      EXCHANGE_BROKER_ID: ${EXCHANGE_BROKER_ID:?Set EXCHANGE_BROKER_ID}
     ports:
       - "8001:8001"
     volumes:
